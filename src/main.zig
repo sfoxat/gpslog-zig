@@ -1,5 +1,5 @@
 //! gpslog-sync: downloads original Garmin activity files via the Garmin
-//! Connect Personal API and maintains ./gpslog.zip.
+//! Connect Personal API and maintains a ZIP archive (default ./gpslog.zip).
 
 const std = @import("std");
 const Io = std.Io;
@@ -10,10 +10,15 @@ const Log = @import("log.zig").Log;
 
 const version = "1.0.0";
 const usage =
-    \\Usage: gpslog-sync [--help] [--version]
+    \\Usage: gpslog-sync [--archive <path>] [--help] [--version]
     \\
     \\Downloads the original files of your latest 20 Garmin activities and adds
-    \\missing ones to ./gpslog.zip (YYYY/YYYYMMDD_HHMMSS.ext).
+    \\missing ones to the ZIP archive (YYYY/YYYYMMDD_HHMMSS.ext).
+    \\
+    \\Options:
+    \\  -a, --archive <path>  Archive to update (default: gpslog.zip in the current directory)
+    \\  -h, --help            Show this help
+    \\  --version             Show the version
     \\
     \\Environment:
     \\  GARMIN_PERSONAL_API_KEY       Personal API key (needed when no valid cached token exists)
@@ -37,18 +42,52 @@ pub fn main(init: std.process.Init) u8 {
         log.fail("cannot read command line", .{});
         return 2;
     };
-    for (args[1..]) |arg| {
+    var archive_path: []const u8 = context.default_archive_name;
+    var i: usize = 1;
+    while (i < args.len) : (i += 1) {
+        const arg = args[i];
         if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
             log.info("{s}", .{usage});
             return 0;
         } else if (std.mem.eql(u8, arg, "--version")) {
             log.info("gpslog-sync {s}", .{version});
             return 0;
+        } else if (std.mem.eql(u8, arg, "--archive") or std.mem.eql(u8, arg, "-a")) {
+            i += 1;
+            if (i >= args.len) {
+                log.fail("missing path after '{s}'\n{s}", .{ arg, usage });
+                return 2;
+            }
+            archive_path = args[i];
+        } else if (std.mem.startsWith(u8, arg, "--archive=")) {
+            archive_path = arg["--archive=".len..];
         } else {
             log.fail("unknown argument '{s}'\n{s}", .{ arg, usage });
             return 2;
         }
     }
+
+    const archive_name = std.fs.path.basename(archive_path);
+    if (archive_name.len == 0) {
+        log.fail("invalid archive path '{s}'", .{archive_path});
+        return 2;
+    }
+    var work_dir: Io.Dir = .cwd();
+    var work_dir_opened = false;
+    if (std.fs.path.dirname(archive_path)) |dir| {
+        work_dir = if (std.fs.path.isAbsolute(dir))
+            Io.Dir.openDirAbsolute(io, dir, .{}) catch |err| {
+                log.fail("cannot open archive directory '{s}' ({t})", .{ dir, err });
+                return 2;
+            }
+        else
+            Io.Dir.cwd().openDir(io, dir, .{}) catch |err| {
+                log.fail("cannot open archive directory '{s}' ({t})", .{ dir, err });
+                return 2;
+            };
+        work_dir_opened = true;
+    }
+    defer if (work_dir_opened) work_dir.close(io);
 
     const env = init.environ_map;
     const api_key: ?[]const u8 = if (env.get("GARMIN_PERSONAL_API_KEY")) |k| blk: {
@@ -71,7 +110,8 @@ pub fn main(init: std.process.Init) u8 {
     const ctx: context.Context = .{
         .gpa = gpa,
         .io = io,
-        .work_dir = .cwd(),
+        .work_dir = work_dir,
+        .archive_name = archive_name,
         .cache_dir = cache_dir,
         .api_key = api_key,
         .base_url = base_url,
@@ -82,7 +122,7 @@ pub fn main(init: std.process.Init) u8 {
     };
 
     _ = sync.run(&ctx) catch |err| {
-        log.fail("synchronization aborted ({t}); gpslog.zip was not modified", .{err});
+        log.fail("synchronization aborted ({t}); {s} was not modified", .{ err, archive_name });
         return 1;
     };
     return 0;

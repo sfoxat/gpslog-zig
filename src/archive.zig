@@ -4,13 +4,11 @@
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
-const Context = @import("context.zig").Context;
+const context = @import("context.zig");
+const Context = context.Context;
 const zip = @import("zip.zig");
 const timestamp = @import("timestamp.zig");
 const fileval = @import("fileval.zig");
-
-pub const archive_name = "gpslog.zip";
-pub const temp_prefix = ".gpslog.zip.tmp-";
 
 pub const Error = error{
     ArchiveEmpty,
@@ -117,21 +115,22 @@ pub const Existing = struct {
     }
 };
 
-/// Opens and validates gpslog.zip. Returns null if it does not exist.
+/// Opens and validates the archive. Returns null if it does not exist.
 pub fn openExisting(ctx: *const Context) Error!?Existing {
-    const file = ctx.work_dir.openFile(ctx.io, archive_name, .{}) catch |err| switch (err) {
+    const name = ctx.archive_name;
+    const file = ctx.work_dir.openFile(ctx.io, name, .{}) catch |err| switch (err) {
         error.FileNotFound => return null,
         else => {
-            ctx.log.fail("cannot open {s} ({t})", .{ archive_name, err });
+            ctx.log.fail("cannot open {s} ({t})", .{ name, err });
             return error.ArchiveOpenFailed;
         },
     };
     errdefer file.close(ctx.io);
     const src = zip.Source.fromFile(ctx.io, file) catch {
-        ctx.log.fail("cannot read {s}", .{archive_name});
+        ctx.log.fail("cannot read {s}", .{name});
         return error.ArchiveOpenFailed;
     };
-    const v = try validate(ctx, src, archive_name);
+    const v = try validate(ctx, src, name);
     return .{ .file = file, .src = src, .v = v };
 }
 
@@ -155,8 +154,8 @@ pub fn writeUpdated(ctx: *const Context, existing: ?*Existing, new: []NewFile) E
 
     var rnd: [8]u8 = undefined;
     io.random(&rnd);
-    var name_buf: [64]u8 = undefined;
-    const tmp_name = std.mem.print(&name_buf, temp_prefix ++ "{x}", .{&rnd}) catch unreachable;
+    const tmp_name = try std.fmt.allocPrint(gpa, ".{s}.tmp-{x}", .{ ctx.archive_name, &rnd });
+    defer gpa.free(tmp_name);
 
     // New entries are appended in chronological order.
     std.mem.sort(NewFile, new, {}, struct {
@@ -203,12 +202,12 @@ pub fn writeUpdated(ctx: *const Context, existing: ?*Existing, new: []NewFile) E
     const total = (if (existing) |e| e.v.file_count else 0) + new.len;
 
     if (ctx.fault == .fail_before_replace) {
-        ctx.log.fail("injected failure before replacing {s}", .{archive_name});
+        ctx.log.fail("injected failure before replacing {s}", .{ctx.archive_name});
         return error.InjectedFailure;
     }
 
-    ctx.work_dir.rename(tmp_name, ctx.work_dir, archive_name, io) catch |err| {
-        ctx.log.fail("atomic replace of {s} failed ({t})", .{ archive_name, err });
+    ctx.work_dir.rename(tmp_name, ctx.work_dir, ctx.archive_name, io) catch |err| {
+        ctx.log.fail("atomic replace of {s} failed ({t})", .{ ctx.archive_name, err });
         return error.ArchiveReplaceFailed;
     };
     tmp_present = false;

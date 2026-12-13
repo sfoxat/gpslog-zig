@@ -9,6 +9,7 @@ const Transport = @import("transport.zig").Transport;
 const Log = @import("log.zig").Log;
 
 pub const default_base_url = "https://personal.connectapi.garmin.com";
+pub const default_archive_name = "gpslog.zip";
 
 pub const Clock = struct {
     ctx: ?*anyopaque = null,
@@ -42,8 +43,10 @@ pub const Fault = enum { none, fail_before_replace, corrupt_temp_archive };
 pub const Context = struct {
     gpa: Allocator,
     io: Io,
-    /// Directory containing gpslog.zip (the current working directory).
+    /// Directory containing the archive (the current working directory).
     work_dir: Io.Dir,
+    /// Archive file name relative to work_dir (default gpslog.zip).
+    archive_name: []const u8 = default_archive_name,
     /// Directory for token.json; null disables the on-disk cache.
     cache_dir: ?[]const u8,
     /// GARMIN_PERSONAL_API_KEY. Never logged or persisted.

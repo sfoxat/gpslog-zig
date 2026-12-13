@@ -165,6 +165,7 @@ const Harness = struct {
     out: Io.Writer.Allocating,
     err: Io.Writer.Allocating,
     cache_path: []u8,
+    archive_name: []const u8 = context.default_archive_name,
     sleeps: std.ArrayList(u64) = .empty,
     api_key: ?[]const u8 = api_key,
     fault: context.Fault = .none,
@@ -207,6 +208,7 @@ const Harness = struct {
             .gpa = h.gpa,
             .io = io,
             .work_dir = h.tmp.dir,
+            .archive_name = h.archive_name,
             .cache_dir = h.cache_path,
             .api_key = h.api_key,
             .base_url = base_url,
@@ -290,15 +292,15 @@ const Harness = struct {
     fn writeArchive(h: *Harness, files: []const struct { []const u8, []const u8 }) !void {
         const z = try zip.buildInMemory(h.gpa, files);
         defer h.gpa.free(z);
-        try h.tmp.dir.writeFile(io, .{ .sub_path = archive.archive_name, .data = z });
+        try h.tmp.dir.writeFile(io, .{ .sub_path = h.archive_name, .data = z });
     }
 
     fn readArchiveBytes(h: *Harness) ![]u8 {
-        return h.tmp.dir.readFileAlloc(io, archive.archive_name, h.gpa, .limited(64 << 20));
+        return h.tmp.dir.readFileAlloc(io, h.archive_name, h.gpa, .limited(64 << 20));
     }
 
     fn archiveExists(h: *Harness) bool {
-        h.tmp.dir.access(io, archive.archive_name, .{}) catch return false;
+        h.tmp.dir.access(io, h.archive_name, .{}) catch return false;
         return true;
     }
 
@@ -326,9 +328,11 @@ const Harness = struct {
     }
 
     fn expectNoTempFiles(h: *Harness) !void {
+        var prefix_buf: [80]u8 = undefined;
+        const prefix = try std.mem.print(&prefix_buf, ".{s}.tmp-", .{h.archive_name});
         var it = h.tmp.dir.iterate();
         while (try it.next(io)) |e| {
-            try testing.expect(!std.mem.startsWith(u8, e.name, archive.temp_prefix));
+            try testing.expect(!std.mem.startsWith(u8, e.name, prefix));
         }
     }
 };
@@ -503,7 +507,7 @@ test "empty Garmin response exits successfully without touching the archive" {
     defer teardown(&h);
     try h.setActivities(&.{});
     // A corrupted archive would fail validation if it were accessed.
-    try h.tmp.dir.writeFile(io, .{ .sub_path = archive.archive_name, .data = "garbage" });
+    try h.tmp.dir.writeFile(io, .{ .sub_path = context.default_archive_name, .data = "garbage" });
     try testing.expectEqual(sync.Outcome.no_activities, try h.run());
     try testing.expect(h.outContains("No new activities"));
     const bytes = try h.readArchiveBytes();
@@ -573,13 +577,38 @@ test "missing archive: initial synchronization creates gpslog.zip" {
     try h.expectNoTempFiles();
 }
 
+test "custom archive name is created and updated" {
+    var h: Harness = undefined;
+    try setup(&h);
+    defer teardown(&h);
+    h.archive_name = "activities.zip";
+    try h.setActivities(&.{ three[1], three[2] });
+    try addThreeDownloads(&h);
+
+    try testing.expectEqual(sync.Outcome.created, try h.run());
+    try testing.expect(h.archiveExists());
+    try testing.expect(h.outContains("ZIP update: activities.zip created, 2 activities"));
+    // The default archive is not touched.
+    try testing.expectError(error.FileNotFound, h.tmp.dir.access(io, context.default_archive_name, .{}));
+
+    h.gpa.free(h.activities_json.?);
+    h.activities_json = null;
+    try h.setActivities(&three);
+    try testing.expectEqual(sync.Outcome.updated, try h.run());
+    try testing.expect(h.outContains("ZIP update: activities.zip updated, 3 activities (+1)"));
+    const names = try h.archiveNames();
+    defer freeNames(h.gpa, names);
+    try testing.expectEqual(@as(usize, 3), names.len);
+    try h.expectNoTempFiles();
+}
+
 test "empty archive file is rejected" {
     var h: Harness = undefined;
     try setup(&h);
     defer teardown(&h);
     try h.setActivities(&three);
     try addThreeDownloads(&h);
-    try h.tmp.dir.writeFile(io, .{ .sub_path = archive.archive_name, .data = "" });
+    try h.tmp.dir.writeFile(io, .{ .sub_path = context.default_archive_name, .data = "" });
     try testing.expectError(error.ArchiveEmpty, h.run());
     try testing.expectEqual(@as(usize, 0), h.mock.count(garmin.download_path));
 }
@@ -615,7 +644,7 @@ test "corrupted archives are rejected and preserved" {
             },
         };
         defer h.gpa.free(bad);
-        try h.tmp.dir.writeFile(io, .{ .sub_path = archive.archive_name, .data = bad });
+        try h.tmp.dir.writeFile(io, .{ .sub_path = context.default_archive_name, .data = bad });
 
         try testing.expectError(error.ArchiveCorrupt, h.run());
         try testing.expectEqual(@as(usize, 0), h.mock.count(garmin.download_path));
@@ -890,7 +919,7 @@ test "archive is replaced atomically (old handle still sees the old file)" {
     try h.writeArchive(&.{.{ "2026/20261208_060001.fit", try h.fitFor(301) }});
     const before = try h.readArchiveBytes();
     defer h.gpa.free(before);
-    const old_handle = try h.tmp.dir.openFile(io, archive.archive_name, .{});
+    const old_handle = try h.tmp.dir.openFile(io, context.default_archive_name, .{});
     defer old_handle.close(io);
 
     try testing.expectEqual(sync.Outcome.updated, try h.run());

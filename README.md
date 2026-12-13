@@ -1,8 +1,8 @@
 # gpslog-sync
 
 Downloads the **original** files of your latest Garmin activities through the
-**Garmin Connect Personal API** and keeps them in `gpslog.zip` in the current
-working directory:
+**Garmin Connect Personal API** and keeps them in a ZIP archive
+(`gpslog.zip` in the current working directory by default):
 
 ```
 gpslog.zip
@@ -68,6 +68,12 @@ cd ~/Documents/gps          # directory that holds (or will hold) gpslog.zip
 gpslog-sync
 ```
 
+To use a different archive, pass its path:
+
+```sh
+gpslog-sync --archive ~/Documents/gps/rides.zip
+```
+
 Example output:
 
 ```
@@ -90,10 +96,16 @@ Progress goes to stdout. Warnings and errors go to stderr.
 | Exit code | Meaning |
 |---|---|
 | `0` | Success. This includes the cases "No new activities" (Garmin returned none) and "All activities already archived". |
-| `1` | Synchronization aborted. `gpslog.zip` is unchanged. |
+| `1` | Synchronization aborted. The archive is unchanged. |
 | `2` | Invalid command line. |
 
-Options: `--help`, `--version`.
+Options:
+
+| Option | Meaning |
+|---|---|
+| `-a`, `--archive <path>` | ZIP archive to update (default `gpslog.zip` in the current directory). |
+| `-h`, `--help` | Show usage. |
+| `--version` | Show the version. |
 
 ## How it works
 
@@ -103,7 +115,7 @@ Options: `--help`, `--version`.
    `No new activities` and exits 0 **without touching the archive**.
 3. **Timestamp uniqueness**: if two distinct activity IDs share a local start
    time, the run aborts and names both activities.
-4. **Archive validation**: if `gpslog.zip` exists, every entry is decompressed and
+4. **Archive validation**: if the archive exists, every entry is decompressed and
    CRC-checked. Entry names must match `YYYY/YYYYMMDD_HHMMSS.ext`, and timestamps must
    be unique regardless of extension. Empty, corrupted, or foreign archives are rejected.
 5. **Continuity**: at least one returned activity must already be in the
@@ -115,12 +127,12 @@ Options: `--help`, `--version`.
    `Content-Disposition` file name. FIT files are validated (header, size,
    CRC-16), GPX/TCX/KML must be XML, and empty files are rejected.
 7. **Safe update**:
-   1. Write `.gpslog.zip.tmp-<random>` in the same directory. Existing entries are copied byte-for-byte, and new entries are appended in chronological order.
+   1. Write `.<archive-name>.tmp-<random>` in the same directory. Existing entries are copied byte-for-byte, and new entries are appended in chronological order.
    2. Flush, `fsync`, and close the temp file.
    3. Reopen and fully re-validate it: integrity, completeness, unchanged old entries, identical new contents, and unique timestamps.
-   4. Replace `gpslog.zip` with an atomic `rename(2)`, then `fsync` the directory.
+   4. Replace the archive with an atomic `rename(2)`, then `fsync` the directory.
    
-   Any failure deletes the temp file and leaves `gpslog.zip` untouched.
+   Any failure deletes the temp file and leaves the archive untouched.
 
 The run uses bounded retries for transient failures (network errors, HTTP 408/429/5xx). It makes
 4 attempts with 1 s / 2 s / 4 s backoff. Everything runs synchronously.
@@ -128,8 +140,8 @@ The run uses bounded retries for transient failures (network errors, HTTP 408/42
 ### Limits
 
 * The ZIP64 format is not supported: the archive is limited to 65,534 entries and 4 GiB.
-* If the process is killed (e.g. `SIGKILL`) during the update, `gpslog.zip` is
-  still intact, but a hidden `.gpslog.zip.tmp-*` file may remain and can be deleted.
+* If the process is killed (e.g. `SIGKILL`) during the update, the archive is
+  still intact, but a hidden `.<archive-name>.tmp-*` file may remain and can be deleted.
 * Only Linux is supported.
 
 ## Tests

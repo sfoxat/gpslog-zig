@@ -66,20 +66,20 @@ pub fn run(ctx: *const Context) Error!Outcome {
     }
 
     if (existing) |e| {
-        log.info("Archive {s}: valid, {d} activities", .{ archive.archive_name, e.v.file_count });
+        log.info("Archive {s}: valid, {d} activities", .{ ctx.archive_name, e.v.file_count });
         if (archived == 0) {
             log.fail("continuity check failed: none of the {d} activities returned by Garmin exist in {s} " ++
-                "(gap between archive and Garmin); refusing to download", .{ acts.len, archive.archive_name });
+                "(gap between archive and Garmin); refusing to download", .{ acts.len, ctx.archive_name });
             return error.ContinuityBroken;
         }
         log.info("Continuity: OK ({d} of {d} returned activities already archived)", .{ archived, acts.len });
     } else {
-        log.info("Archive {s} not found: initial synchronization", .{archive.archive_name});
+        log.info("Archive {s} not found: initial synchronization", .{ctx.archive_name});
     }
     log.info("Existing: {d}, missing: {d}", .{ archived, missing.items.len });
 
     if (missing.items.len == 0) {
-        log.info("All activities already archived; {s} unchanged", .{archive.archive_name});
+        log.info("All activities already archived; {s} unchanged", .{ctx.archive_name});
         return .up_to_date;
     }
 
@@ -109,9 +109,9 @@ pub fn run(ctx: *const Context) Error!Outcome {
     // 6. Safe archive update.
     const total = try archive.writeUpdated(ctx, existing, files.items);
     if (existing != null) {
-        log.info("ZIP update: {s} updated, {d} activities (+{d})", .{ archive.archive_name, total, files.items.len });
+        log.info("ZIP update: {s} updated, {d} activities (+{d})", .{ ctx.archive_name, total, files.items.len });
         return .updated;
     }
-    log.info("ZIP update: {s} created, {d} activities", .{ archive.archive_name, total });
+    log.info("ZIP update: {s} created, {d} activities", .{ ctx.archive_name, total });
     return .created;
 }
